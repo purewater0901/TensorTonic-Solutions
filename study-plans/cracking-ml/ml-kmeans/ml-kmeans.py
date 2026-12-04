@@ -4,36 +4,37 @@ def kmeans(X: list, k: int, max_iters: int = 100, seed: int = 42) -> tuple:
     """
     Returns cluster labels and the final centroid matrix.
     """
-    def find_min_idx(x, centroids):
-        # x (B, D)
-        # centroids (K, D)
-        diff = x[:, None, :] - centroids[None, :, :] # (B, K, D)
+    def find_min_ids(query_points, centroids):
+        diff = query_points[:, None, :] - centroids[None, :, :]
         dist = np.linalg.norm(diff, axis=-1) # (B, K)
-        min_ids = np.argmin(dist, axis=-1) # (B,)
+        min_ids = np.argmin(dist, axis=-1) # (B, )
         return min_ids
-
-    X = np.array(X, dtype=np.float64)
+        
     rng = np.random.RandomState(seed)
-    B, D = X.shape
     
-    init_ids = rng.choice(B, size=(k, ), replace=False)
+    X = np.array(X, dtype=float)
+    B, D = X.shape 
+
+    init_ids = rng.choice(B, size=k, replace=False)
     centroids = X[init_ids]
 
-    for _ in range(max_iters):
+    for i in range(max_iters):
         old_centroids = centroids.copy()
-        min_ids = find_min_idx(X, old_centroids) # (B, )
-
-        for id in range(k):
-            mask = id == min_ids
-            if not mask.any():
+        min_ids = find_min_ids(X, centroids)
+        
+        for j in range(k):
+            mask = min_ids == j # (B, )
+            target_points = X[mask] # (B, D)
+            if len(target_points) == 0:
                 continue
-            target_points = X[mask] # (M, D)
-            centroids[id] = np.mean(target_points, axis=0)
+            centroids[j] = np.mean(target_points, axis=0)
 
-        if np.allclose(old_centroids, centroids):
+        diff = centroids - old_centroids
+        dist = np.linalg.norm(diff, axis=-1)
+        if np.max(dist) < 1e-6:
             break
 
-    return find_min_idx(X, centroids), centroids
-    
+    min_ids = find_min_ids(X, centroids)
 
-   
+    return min_ids, centroids
+        
