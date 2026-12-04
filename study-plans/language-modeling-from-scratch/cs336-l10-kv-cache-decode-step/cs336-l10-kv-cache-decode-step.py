@@ -9,20 +9,25 @@ def kv_cache_decode_step(
     Returns a dict of tensors: output, new_key_cache, new_value_cache.
     """
     # query (B, Hq, D)
-    key = torch.cat([key_cache, new_key[:, :, None, :]], dim=2) # (B, Hkv, T+1, D)
-    value = torch.cat([value_cache, new_value[:, :, None, :]], dim=2) # (B, Hkv, T+1, D)
+    # kv (B, Hkv, D)
+    # cache (B, Hkv, S, D)
+    B, Hq, D = query.shape
+    Hkv = new_key.shape[1]
+    group_size = num_query_heads // Hkv
 
-    B = query.shape[0]
-    D = query.shape[-1]
-    G = num_query_heads // num_kv_heads
+    query = query.unsqueeze(2) # (B, Hq, 1, D)
+    query = query.reshape(B, Hkv, group_size, 1, D) # (B, Hkv, G, 1, D)
 
-    query = query.view(B, num_kv_heads, G, D)
-    scores = query @ key.transpose(2, 3) / D ** 0.5 # (B, Hkv, G, T+1)
-    weights = torch.softmax(scores, dim=-1) # (B, Hkv, G, T+1)
-    weights = weights.unsqueeze(3) # (B, Hkv, G, 1, T+1)
-    broad_value = value.unsqueeze(2) # (B, Hkv, 1, T+1, D)
-    outputs = weights @ broad_value # (B, Hkv, G, 1, D)
-    outputs = outputs.unsqueeze(-2) # (B, Hkv, G, D)
-    outputs = outputs.reshape(B, -1, D) # (B, Hq, D)
+    new_key_cache = torch.cat([key_cache, new_key.unsqueeze(2)], dim=2) # (B, Hkv, S+1, D)
+    new_value_cache = torch.cat([value_cache, new_value.unsqueeze(2)], dim=2) # (B, Hkv, S+1, D)
+    key = new_key_cache.unsqueeze(2) # (B, Hkv, 1, S+1, D)
+    value = new_value_cache.unsqueeze(2) # (B, Hkv, 1, S+1, D)
 
-    return {"output": outputs, "new_key_cache": key, "new_value_cache": value}
+    scores = query @ key.transpose(-2, -1) / D ** 0.5 # (B, Hkv, G, 1, S+1)
+    weights = torch.softmax(scores, dim=-1)
+    outputs = weights @ value # (B, Hkv, G, 1, D)
+    outputs = outputs.squeeze(3) # (B, Hkv, G, D)
+    outputs = outputs.reshape(B, -1, D)
+
+    return {"output": outputs, "new_key_cache": new_key_cache, "new_value_cache": new_value_cache}
+
